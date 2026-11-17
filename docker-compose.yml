@@ -1,0 +1,171 @@
+# MIT License - Copyright (c) fintonlabs.com
+#
+# Ridgeline Outfitters: six instrumented services, Postgres, Redis and a load
+# generator. Telemetry goes to Goggles over OTLP/HTTP with an ingest key.
+#
+# Environment (Coolify, or .env locally):
+#   OTEL_EXPORTER_OTLP_HEADERS  Authorization=Basic%20... from Goggles (Settings, Ingest keys)
+#   POSTGRES_PASSWORD           hex only: no "$", it would be interpolated
+#   CHAOS_TOKEN                 guards POST/DELETE /admin/chaos
+#   CHAOS_AUTO                  1 = loadgen injects a random fault every 45-120 minutes
+#   LOADGEN_PEAK_RPS            requests per second at the evening peak (default 8)
+#
+# Only storefront is published; Coolify assigns it a domain on port 8080.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - shop-pg:/var/lib/postgresql/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  storefront:
+    build: .
+    restart: unless-stopped
+    depends_on: { redis: { condition: service_healthy } }
+    expose: ["8080"]
+    mem_limit: 160m
+    environment:
+      SERVICE: storefront
+      OTEL_SERVICE_NAME: storefront
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ridgeline,deployment.environment.name=production,service.version=1.0.0
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-https://goggles-otlp.apps.fintonlabs.com}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      REDIS_URL: redis://redis:6379
+      CHAOS_TOKEN: ${CHAOS_TOKEN:-}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  catalog:
+    build: .
+    restart: unless-stopped
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
+    mem_limit: 160m
+    environment:
+      SERVICE: catalog
+      OTEL_SERVICE_NAME: catalog
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ridgeline,deployment.environment.name=production,service.version=1.0.0
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-https://goggles-otlp.apps.fintonlabs.com}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://shop:${POSTGRES_PASSWORD}@postgres:5432/shop
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  cart:
+    build: .
+    restart: unless-stopped
+    depends_on: { redis: { condition: service_healthy } }
+    mem_limit: 160m
+    environment:
+      SERVICE: cart
+      OTEL_SERVICE_NAME: cart
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ridgeline,deployment.environment.name=production,service.version=1.0.0
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-https://goggles-otlp.apps.fintonlabs.com}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      REDIS_URL: redis://redis:6379
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  checkout:
+    build: .
+    restart: unless-stopped
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
+    # Deliberately tight: the checkout.leak fault ends in an OOM kill and restart.
+    mem_limit: 192m
+    environment:
+      SERVICE: checkout
+      OTEL_SERVICE_NAME: checkout
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ridgeline,deployment.environment.name=production,service.version=1.0.0
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-https://goggles-otlp.apps.fintonlabs.com}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://shop:${POSTGRES_PASSWORD}@postgres:5432/shop
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  payments:
+    build: .
+    restart: unless-stopped
+    depends_on: { redis: { condition: service_healthy } }
+    mem_limit: 160m
+    environment:
+      SERVICE: payments
+      OTEL_SERVICE_NAME: payments
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ridgeline,deployment.environment.name=production,service.version=1.0.0
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-https://goggles-otlp.apps.fintonlabs.com}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      REDIS_URL: redis://redis:6379
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  fulfilment:
+    build: .
+    restart: unless-stopped
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_healthy } }
+    mem_limit: 160m
+    environment:
+      SERVICE: fulfilment
+      OTEL_SERVICE_NAME: fulfilment
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=ridgeline,deployment.environment.name=production,service.version=1.0.0
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-https://goggles-otlp.apps.fintonlabs.com}
+      OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
+      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgres://shop:${POSTGRES_PASSWORD}@postgres:5432/shop
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  loadgen:
+    build: .
+    restart: unless-stopped
+    depends_on: { storefront: { condition: service_healthy } }
+    mem_limit: 128m
+    environment:
+      SERVICE: loadgen
+      OTEL_SDK_DISABLED: "true"
+      SHOP_URL: http://storefront:8080
+      CHAOS_TOKEN: ${CHAOS_TOKEN:-}
+      CHAOS_AUTO: ${CHAOS_AUTO:-1}
+      LOADGEN_PEAK_RPS: ${LOADGEN_PEAK_RPS:-8}
+
+volumes:
+  shop-pg:

@@ -1,0 +1,30 @@
+{
+  "name": "goggles-shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ridgeline Outfitters: a small, really-instrumented microservice shop that generates realistic OpenTelemetry traffic for Goggles.",
+  "license": "MIT",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --require ./src/otel.js src/index.js",
+    "check": "for f in src/*.js src/services/*.js; do node --check \"$f\" || exit 1; done"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/auto-instrumentations-node": "^0.83.1",
+    "@opentelemetry/core": "^3.1.1",
+    "@opentelemetry/exporter-logs-otlp-proto": "^0.301.2",
+    "@opentelemetry/exporter-metrics-otlp-proto": "^0.301.2",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.301.2",
+    "@opentelemetry/sdk-logs": "^3.1.1",
+    "@opentelemetry/sdk-metrics": "^3.1.1",
+    "@opentelemetry/sdk-node": "^0.301.2",
+    "express": "^5.3.0",
+    "ioredis": "^5.11.1",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0"
+  }
+}
